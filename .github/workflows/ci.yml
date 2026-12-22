@@ -1,0 +1,33 @@
+name: ShopCalc CI
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: maven
+      - name: Run unit and HTTP tests
+        run: mvn -B -ntp test
+      - uses: docker/setup-buildx-action@v3
+      - name: Build both Linux images
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          tags: shopcalc-68:${{ github.sha }}
+          outputs: type=oci,dest=/tmp/shopcalc.tar
+      - name: Run native container and verify scores
+        run: |
+          docker build -t shopcalc-68:ci .
+          docker run -d --name shopcalc-68 -p 127.0.0.1:8068:8080 -e REG_NO=FA23-BSE-068 shopcalc-68:ci
+          bash scripts/smoke.sh
+          curl -fsS http://localhost:8068/ | grep -F FA23-BSE-068
