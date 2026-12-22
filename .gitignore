@@ -1,0 +1,10 @@
+target/
+.env*
+*.pem
+*.key
+.vscode/
+.idea/
+*.log
+evidence/
+*.retry
+__pycache__/
