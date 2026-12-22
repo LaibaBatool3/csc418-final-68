@@ -1,0 +1,102 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: ShopCalc lab host in an existing public subnet
+Parameters:
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+  Subnet:
+    Type: AWS::EC2::Subnet::Id
+  MyIP:
+    Type: String
+    AllowedPattern: '(?:[0-9]{1,3}\.){3}[0-9]{1,3}/32'
+    Description: Your own public IPv4 address followed by /32
+  ConnectPrefix:
+    Type: String
+    AllowedPattern: 'pl-[a-f0-9]+'
+    Description: AWS managed prefix ID for com.amazonaws.us-east-1.ec2-instance-connect
+  Size:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.small, t3.micro]
+  Image:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Rules:
+  CourseRegion:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: Deploy in us-east-1 only
+Resources:
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ShopCalc private operator access
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 22, ToPort: 22, SourcePrefixListId: !Ref ConnectPrefix, Description: EC2 Instance Connect only}
+        - {IpProtocol: tcp, FromPort: 8068, ToPort: 8068, CidrIp: !Ref MyIP, Description: ShopCalc checks}
+        - {IpProtocol: tcp, FromPort: 8080, ToPort: 8080, CidrIp: !Ref MyIP, Description: Jenkins console}
+        - {IpProtocol: tcp, FromPort: 9090, ToPort: 9090, CidrIp: !Ref MyIP, Description: Prometheus alerts}
+  Host:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref Size
+      ImageId: !Ref Image
+      MetadataOptions:
+        HttpTokens: required
+      CreditSpecification:
+        CPUCredits: standard
+      Tags:
+        - {Key: Name, Value: shopcalc-68}
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: true
+          SubnetId: !Ref Subnet
+          GroupSet: [!Ref Firewall]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            Encrypted: true
+            DeleteOnTermination: true
+            VolumeType: gp3
+            VolumeSize: 15
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euo pipefail
+          if [[ ! -f /swapfile ]]; then
+            install -m 600 /dev/null /swapfile
+            dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+            mkswap /swapfile
+          fi
+          grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+          swapon --show=NAME --noheadings | grep -qx /swapfile || swapon /swapfile
+          dnf install -y docker git java-17-amazon-corretto-devel java-21-amazon-corretto-devel fontconfig ansible-core
+          ln -sfn /usr/lib/jvm/java-17-amazon-corretto.x86_64 /opt/jdk17
+          test -x /opt/jdk17/bin/javac
+          cd /opt
+          m=apache-maven-3.9.11
+          url=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.11/$m-bin.tar.gz
+          curl -fsSLO --retry 3 "$url"
+          echo "$(curl -fsSL --retry 3 "$url.sha512")  $m-bin.tar.gz" | sha512sum -c -
+          tar -xzf "$m-bin.tar.gz"
+          ln -sfn /opt/$m/bin/mvn /usr/local/bin/mvn
+          JAVA_HOME=/opt/jdk17 /usr/local/bin/mvn -version
+          curl -fsSL --retry 3 https://pkg.jenkins.io/rpm-stable/jenkins.repo -o /etc/yum.repos.d/jenkins.repo
+          dnf install -y jenkins
+          usermod -aG docker jenkins
+          install -d /etc/systemd/system/jenkins.service.d
+          cat > /etc/systemd/system/jenkins.service.d/lab.conf <<'END'
+          [Service]
+          Environment="JAVA_HOME=/usr/lib/jvm/java-21-amazon-corretto.x86_64"
+          Environment="JAVA_OPTS=-Djava.awt.headless=true -Xmx512m"
+          Environment="PATH=/usr/local/bin:/usr/bin:/bin"
+          END
+          systemctl daemon-reload
+          systemctl enable --now docker
+          systemctl enable --now jenkins
+          touch /var/lib/shopcalc-ready
+Outputs:
+  HostId:
+    Value: !Ref Host
+  FirewallId:
+    Value: !GetAtt Firewall.GroupId
