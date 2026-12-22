@@ -17,7 +17,7 @@ class CalculatorTest {
 
     // Three tests for the personalised score formula.
     @Test void scoreOfZeroReturnsConstant() { assertEquals(3, calc.score(0)); }
-    @Test void scoreOfFiveReturnsThirtyEight() { assertEquals(39, calc.score(5)); }
+    @Test void scoreOfFiveReturnsThirtyEight() { assertEquals(38, calc.score(5)); }
     @Test void scoreOfNegativeTwoReturnsNegativeEleven() {
         assertEquals(-11, calc.score(-2));
     }
