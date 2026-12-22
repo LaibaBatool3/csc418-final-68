@@ -1,4 +1,4 @@
 **
-!pom.xml
-!src/
-!src/**
+!target/
+target/*
+!target/shopcalc.jar
