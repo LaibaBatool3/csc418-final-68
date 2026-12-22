@@ -1,0 +1,104 @@
+---
+- name: ShopCalc monitoring on Amazon Linux 2023
+  hosts: localhost
+  connection: local
+  become: true
+  vars:
+    scrape_interval: 20s
+    targets:
+      node: "127.0.0.1:9100"
+      shopcalc: "127.0.0.1:8068"
+    releases:
+      - name: node_exporter
+        version: "1.9.1"
+        args: "--web.listen-address=127.0.0.1:9100"
+      - name: prometheus
+        version: "3.5.1"
+        args: "--config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/var/lib/prometheus --storage.tsdb.retention.time=3d --storage.tsdb.retention.size=512MB"
+  tasks:
+    - name: Check platform for pinned binaries
+      ansible.builtin.assert:
+        that: ansible_facts['architecture'] == 'x86_64'
+
+    - name: Install extraction tools
+      ansible.builtin.package:
+        name: [tar, gzip]
+        state: present
+
+    - name: Create service accounts
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        system: true
+        create_home: false
+        shell: /sbin/nologin
+      loop: "{{ releases }}"
+
+    - name: Create configuration directory
+      ansible.builtin.file:
+        path: /etc/prometheus
+        state: directory
+        mode: "0755"
+
+    - name: Create data directory
+      ansible.builtin.file:
+        path: /var/lib/prometheus
+        state: directory
+        owner: prometheus
+        mode: "0750"
+
+    - name: Install verified releases and service definitions
+      ansible.builtin.include_tasks: install.yml
+      loop: "{{ releases }}"
+      loop_control:
+        loop_var: service
+
+    - name: Validate alert rules before replacement
+      ansible.builtin.copy:
+        src: alerts.yml
+        dest: /etc/prometheus/alerts.yml
+        mode: "0644"
+        validate: /usr/local/bin/promtool check rules %s
+      notify: Restart prometheus
+
+    - name: Validate configuration including the installed rules
+      ansible.builtin.template:
+        src: prometheus.yml.j2
+        dest: /etc/prometheus/prometheus.yml
+        mode: "0644"
+        validate: /usr/local/bin/promtool check config %s
+      notify: Restart prometheus
+
+    - name: Apply pending changes before checking service state
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable services and repair stopped units
+      ansible.builtin.systemd:
+        name: "{{ item.name }}"
+        enabled: true
+        state: started
+      loop: "{{ releases }}"
+
+    - name: Wait for monitoring endpoints
+      ansible.builtin.uri:
+        url: "{{ item }}"
+        status_code: 200
+      register: probe
+      until: probe.status == 200
+      retries: 20
+      delay: 3
+      loop:
+        - http://127.0.0.1:9100/metrics
+        - http://127.0.0.1:9090/-/ready
+
+  handlers:
+    - name: Restart node_exporter
+      ansible.builtin.systemd:
+        name: node_exporter
+        daemon_reload: true
+        state: restarted
+
+    - name: Restart prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        daemon_reload: true
+        state: restarted

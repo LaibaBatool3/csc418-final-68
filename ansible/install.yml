@@ -1,0 +1,40 @@
+---
+- name: Install {{ service.name }}
+  vars:
+    base: "https://github.com/prometheus/{{ service.name }}/releases/download/v{{ service.version }}"
+    stem: "{{ service.name }}-{{ service.version }}.linux-amd64"
+  block:
+    - name: Download and verify binary archive
+      ansible.builtin.get_url:
+        url: "{{ base }}/{{ stem }}.tar.gz"
+        dest: "/var/cache/{{ stem }}.tar.gz"
+        checksum: "sha256:{{ base }}/sha256sums.txt"
+        mode: "0644"
+
+    - name: Extract pinned release once
+      ansible.builtin.unarchive:
+        remote_src: true
+        src: "/var/cache/{{ stem }}.tar.gz"
+        dest: /opt
+        creates: "/opt/{{ stem }}/{{ service.name }}"
+
+    - name: Link active binary
+      ansible.builtin.file:
+        src: "/opt/{{ stem }}/{{ service.name }}"
+        dest: "/usr/local/bin/{{ service.name }}"
+        state: link
+      notify: "Restart {{ service.name }}"
+
+    - name: Link matching validator
+      ansible.builtin.file:
+        src: "/opt/{{ stem }}/promtool"
+        dest: /usr/local/bin/promtool
+        state: link
+      when: service.name == 'prometheus'
+
+    - name: Install unit
+      ansible.builtin.template:
+        src: service.j2
+        dest: "/etc/systemd/system/{{ service.name }}.service"
+        mode: "0644"
+      notify: "Restart {{ service.name }}"

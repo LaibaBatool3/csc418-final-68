@@ -1,0 +1,14 @@
+[Unit]
+Description=ShopCalc {{ service.name }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ service.name }}
+ExecStart=/usr/local/bin/{{ service.name }} {{ service.args }}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
